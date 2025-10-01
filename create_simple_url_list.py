@@ -4,6 +4,7 @@ Script to create a simple list of URLs for all HTML-single documentation pages.
 Generates just the URLs, nothing else.
 
 Usage:
+    python3 create_simple_url_list.py "https://docs.redhat.com/en/documentation/red_hat_openshift_service_on_aws_classic_architecture/4/"
     python3 create_simple_url_list.py "https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/"
 """
 
@@ -31,50 +32,68 @@ class SimpleURLListGenerator:
         })
     
     def discover_html_single_sections(self):
-        """Discover HTML-single sections by testing common patterns"""
+        """Discover HTML-single sections by first finding /html/ sections, then checking for html-single versions"""
         logger.info("Discovering HTML-single sections...")
         
-        # All available HTML-single sections for Ansible Automation Platform
-        potential_sections = [
-            'access_management_and_authentication',
-            'ansible_automation_platform_migration',
-            'automation_execution_api_overview',
-            'automation_mesh_for_vm_environments',
-            'backup_and_recovery_for_operator_environments',
-            'configuration_as_code',
-            'creating_and_using_execution_environments',
-            'developing_automation_content',
-            'getting_started_with_playbooks',
-            'hardening_and_compliance',
-            'installing_on_openshift_container_platform',
-            'managing_automation_content',
-            'managing_device_fleets_with_the_red_hat_edge_manager',
-            'operating_ansible_automation_platform',
-            'release_notes',
-            'rpm_installation',
-            'rpm_upgrade',
-            'troubleshooting_ansible_automation_platform',
-            'using_ansible_development_workspaces_for_automation_content_development',
-            'using_automation_analytics',
-            'using_automation_decisions',
-            'using_automation_execution'
-        ]
-        
-        found_sections = []
-        
-        # Test each potential section
-        for section in potential_sections:
-            test_url = f"{self.base_url}html-single/{section}/index"
-            try:
-                response = self.session.head(test_url, timeout=10)
-                if response.status_code == 200:
-                    found_sections.append(section)
-                    logger.debug(f"Found section: {section}")
-            except requests.RequestException:
-                pass
-        
-        logger.info(f"Found {len(found_sections)} HTML-single sections")
-        return found_sections
+        try:
+            # Get the main index page
+            response = self.session.get(self.base_url, timeout=30)
+            response.raise_for_status()
+            
+            # Parse the HTML to find /html/ links
+            soup = BeautifulSoup(response.text, 'html.parser')
+            
+            # Find all links that contain '/html/' (not 'html-single')
+            html_links = []
+            for link in soup.find_all('a', href=True):
+                href = link['href']
+                if '/html/' in href and 'html-single' not in href:
+                    html_links.append(href)
+            
+            # Extract section names from the /html/ links
+            sections = set()
+            for link in html_links:
+                # Extract section name from patterns like:
+                # /html/section_name/
+                # /html/section_name/index
+                if '/html/' in link:
+                    # Split by /html/ and take the next part
+                    parts = link.split('/html/')
+                    if len(parts) > 1:
+                        section_part = parts[1]
+                        # Remove any trailing /index or #anchor parts
+                        section_name = section_part.split('/')[0].split('#')[0]
+                        if section_name and section_name != 'index':
+                            sections.add(section_name)
+            
+            logger.info(f"Found {len(sections)} /html/ sections: {list(sections)}")
+            
+            # Now check which of these sections have html-single versions
+            html_single_sections = []
+            total_sections = len(sections)
+            for i, section in enumerate(sections, 1):
+                logger.info(f"Checking section {i}/{total_sections}: {section}")
+                test_url = f"{self.base_url}html-single/{section}/index"
+                try:
+                    response = self.session.head(test_url, timeout=10)
+                    if response.status_code == 200:
+                        html_single_sections.append(section)
+                        logger.info(f"✓ Found html-single version for: {section}")
+                    else:
+                        logger.debug(f"No html-single version for: {section} (status: {response.status_code})")
+                except requests.RequestException as e:
+                    logger.debug(f"No html-single version for: {section} (error: {e})")
+                    pass
+            
+            logger.info(f"Found {len(html_single_sections)} HTML-single sections: {html_single_sections}")
+            return html_single_sections
+            
+        except requests.RequestException as e:
+            logger.error(f"Failed to fetch index page: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Error parsing index page: {e}")
+            return []
     
     def create_simple_url_list(self):
         """Create a simple text file with just the URLs"""
@@ -102,7 +121,7 @@ class SimpleURLListGenerator:
 def main():
     if len(sys.argv) != 2:
         print("Usage: python3 create_simple_url_list.py \"<base_url>\"")
-        print("Example: python3 create_simple_url_list.py \"https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/\"")
+        print("Example: python3 create_simple_url_list.py \"https://docs.redhat.com/en/documentation/red_hat_openshift_service_on_aws_classic_architecture/4/\"")
         sys.exit(1)
     
     base_url = sys.argv[1]
